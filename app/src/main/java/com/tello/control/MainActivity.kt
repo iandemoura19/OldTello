@@ -8,7 +8,11 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaRecorder
@@ -47,6 +51,19 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 class MainActivity : Activity() {
+
+    private enum class IconType {
+        TAKEOFF_LAND,
+        FLIP,
+        SDK_GEAR,
+        CAMERA_STREAM,
+        PHOTO_MODE,
+        VIDEO_MODE,
+        BATTERY,
+        WIFI,
+        SPEED,
+        EMERGENCY
+    }
 
     private lateinit var statusText: TextView
     private lateinit var videoSurface: SurfaceView
@@ -130,13 +147,13 @@ class MainActivity : Activity() {
             }
         }
 
-        topLeftGroup.addView(circleActionButton("VOAR", Color.parseColor("#88000000"), 44) {
+        topLeftGroup.addView(circleIconButton(IconType.TAKEOFF_LAND, Color.parseColor("#88000000"), 46) {
             showTakeoffLandDialog()
         })
-        topLeftGroup.addView(circleActionButton("FLIP", Color.parseColor("#88000000"), 44) {
+        topLeftGroup.addView(circleIconButton(IconType.FLIP, Color.parseColor("#88000000"), 46) {
             showFlipMenu()
         })
-        topLeftGroup.addView(circleActionButton("SDK", Color.parseColor("#881565C0"), 44) {
+        topLeftGroup.addView(circleIconButton(IconType.SDK_GEAR, Color.parseColor("#881565C0"), 46) {
             showSettingsMenu()
         })
         root.addView(topLeftGroup)
@@ -155,13 +172,17 @@ class MainActivity : Activity() {
             }
         }
 
-        modeSwitchButton = circleActionButton("FOTO", Color.parseColor("#88000000"), 42) {
+        modeSwitchButton = circleIconButton(IconType.VIDEO_MODE, Color.parseColor("#88000000"), 44) {
             isPhotoMode = !isPhotoMode
-            modeSwitchButton.text = if (isPhotoMode) "FOTO" else "VÍDEO"
+            modeSwitchButton.background = makeCircleIconBackground(
+                if (isPhotoMode) IconType.VIDEO_MODE else IconType.PHOTO_MODE,
+                Color.parseColor("#88000000"),
+                44
+            )
             shutterButton.text = if (isPhotoMode) "●" else "REC"
         }
 
-        shutterButton = circleActionButton("●", Color.parseColor("#CCFFFFFF"), 50) {
+        shutterButton = circleActionButton("●", Color.parseColor("#CCFFFFFF"), 52) {
             if (isPhotoMode) {
                 takePhoto()
             } else {
@@ -177,7 +198,7 @@ class MainActivity : Activity() {
             setTextColor(Color.parseColor("#C62828"))
         }
 
-        topRightGroup.addView(circleActionButton("CÂM", Color.parseColor("#8800695C"), 42) {
+        topRightGroup.addView(circleIconButton(IconType.CAMERA_STREAM, Color.parseColor("#8800695C"), 44) {
             if (!isStreaming) startVideoStream() else stopVideoStream()
         })
         topRightGroup.addView(modeSwitchButton)
@@ -200,16 +221,16 @@ class MainActivity : Activity() {
             }
         }
 
-        telemetryBar.addView(miniBadge("BAT", Color.parseColor("#E53935")) {
+        telemetryBar.addView(iconBadge(IconType.BATTERY, Color.parseColor("#E53935")) {
             sendCommand("battery?")
         })
-        telemetryBar.addView(miniBadge("WI-FI", Color.parseColor("#1E88E5")) {
+        telemetryBar.addView(iconBadge(IconType.WIFI, Color.parseColor("#1E88E5")) {
             sendCommand("wifi?")
         })
-        telemetryBar.addView(miniBadge("VEL", Color.parseColor("#43A047")) {
+        telemetryBar.addView(iconBadge(IconType.SPEED, Color.parseColor("#43A047")) {
             showSpeedMenu()
         })
-        telemetryBar.addView(miniBadge("STOP", Color.parseColor("#D50000")) {
+        telemetryBar.addView(iconBadge(IconType.EMERGENCY, Color.parseColor("#D50000")) {
             sendCommand("emergency")
         })
 
@@ -222,9 +243,9 @@ class MainActivity : Activity() {
         telemetryBar.addView(statusText)
         root.addView(telemetryBar)
 
-        val stickSizePx = (142 * resources.displayMetrics.density).roundToInt()
+        val stickSizePx = (156 * resources.displayMetrics.density).roundToInt()
 
-        val leftStick = JoystickView(this, "▲ ▼\n↺ ↻").apply {
+        val leftStick = JoystickView(this, isYawThrottle = true).apply {
             layoutParams = RelativeLayout.LayoutParams(stickSizePx, stickSizePx).apply {
                 addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
                 addRule(RelativeLayout.ALIGN_PARENT_LEFT)
@@ -241,7 +262,7 @@ class MainActivity : Activity() {
         }
         root.addView(leftStick)
 
-        val rightStick = JoystickView(this, "▲\n◀️ ● ▶️\n▼").apply {
+        val rightStick = JoystickView(this, isYawThrottle = false).apply {
             layoutParams = RelativeLayout.LayoutParams(stickSizePx, stickSizePx).apply {
                 addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
                 addRule(RelativeLayout.ALIGN_PARENT_RIGHT)
@@ -259,6 +280,46 @@ class MainActivity : Activity() {
         root.addView(rightStick)
 
         setContentView(root)
+    }
+
+    private fun makeCircleIconBackground(
+        iconType: IconType,
+        fillColor: Int,
+        sizeDp: Int
+    ): LayerDrawable {
+        val px = (sizeDp * resources.displayMetrics.density).roundToInt()
+        val circle = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fillColor)
+            setStroke((1.5f * resources.displayMetrics.density).roundToInt(), Color.parseColor("#CCFFFFFF"))
+        }
+        val iconBitmap = createIconBitmap(iconType, (px * 0.56f).roundToInt(), Color.WHITE)
+        val iconDrawable = BitmapDrawable(resources, iconBitmap).apply {
+            gravity = Gravity.CENTER
+        }
+        return LayerDrawable(arrayOf(circle, iconDrawable))
+    }
+
+    private fun circleIconButton(
+        iconType: IconType,
+        fillColor: Int,
+        sizeDp: Int,
+        onClick: () -> Unit = {}
+    ): Button {
+        val px = (sizeDp * resources.displayMetrics.density).roundToInt()
+        return Button(this).apply {
+            text = ""
+            background = makeCircleIconBackground(iconType, fillColor, sizeDp)
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(px, px).apply {
+                setMargins(0, 0, 10, 0)
+            }
+            setOnClickListener { onClick() }
+        }
     }
 
     private fun circleActionButton(
@@ -290,25 +351,131 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun miniBadge(label: String, bgColor: Int, onClick: () -> Unit = {}): Button {
+    private fun iconBadge(
+        iconType: IconType,
+        bgColor: Int,
+        onClick: () -> Unit = {}
+    ): Button {
+        val badgeSizePx = (24 * resources.displayMetrics.density).roundToInt()
+        val iconBitmap = createIconBitmap(iconType, (14 * resources.displayMetrics.density).roundToInt(), Color.WHITE)
+        val iconDrawable = BitmapDrawable(resources, iconBitmap)
         return Button(this).apply {
-            text = label
-            textSize = 10f
-            setTextColor(Color.WHITE)
+            text = ""
             setBackgroundColor(bgColor)
+            setCompoundDrawablesWithIntrinsicBounds(iconDrawable, null, null, null)
             minWidth = 0
             minimumWidth = 0
             minHeight = 0
             minimumHeight = 0
-            setPadding(10, 4, 10, 4)
+            setPadding(
+                (5 * resources.displayMetrics.density).roundToInt(),
+                (3 * resources.displayMetrics.density).roundToInt(),
+                (5 * resources.displayMetrics.density).roundToInt(),
+                (3 * resources.displayMetrics.density).roundToInt()
+            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                badgeSizePx
             ).apply {
                 setMargins(0, 0, 6, 0)
             }
             setOnClickListener { onClick() }
         }
+    }
+
+    private fun createIconBitmap(iconType: IconType, sizePx: Int, tintColor: Int): Bitmap {
+        val size = sizePx.coerceAtLeast(16)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tintColor
+            style = Paint.Style.STROKE
+            strokeWidth = (size * 0.10f).coerceAtLeast(2f)
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tintColor
+            style = Paint.Style.FILL
+        }
+
+        val w = size.toFloat()
+        val h = size.toFloat()
+
+        when (iconType) {
+            IconType.TAKEOFF_LAND -> {
+                canvas.drawLine(w * 0.5f, h * 0.80f, w * 0.5f, h * 0.22f, stroke)
+                val arrow = Path().apply {
+                    moveTo(w * 0.5f, h * 0.16f)
+                    lineTo(w * 0.28f, h * 0.40f)
+                    lineTo(w * 0.72f, h * 0.40f)
+                    close()
+                }
+                canvas.drawPath(arrow, fill)
+                canvas.drawLine(w * 0.20f, h * 0.86f, w * 0.80f, h * 0.86f, stroke)
+            }
+            IconType.FLIP -> {
+                val rect = RectF(w * 0.18f, h * 0.22f, w * 0.82f, h * 0.78f)
+                canvas.drawArc(rect, -135f, 250f, false, stroke)
+                val tip = Path().apply {
+                    moveTo(w * 0.78f, h * 0.62f)
+                    lineTo(w * 0.62f, h * 0.76f)
+                    lineTo(w * 0.84f, h * 0.82f)
+                    close()
+                }
+                canvas.drawPath(tip, fill)
+            }
+            IconType.SDK_GEAR -> {
+                canvas.drawCircle(w * 0.5f, h * 0.5f, w * 0.24f, stroke)
+                for (i in 0 until 8) {
+                    val angle = Math.toRadians((i * 45).toDouble())
+                    val x1 = w * 0.5f + (cos(angle) * w * 0.30f).toFloat()
+                    val y1 = h * 0.5f + (sin(angle) * h * 0.30f).toFloat()
+                    val x2 = w * 0.5f + (cos(angle) * w * 0.44f).toFloat()
+                    val y2 = h * 0.5f + (sin(angle) * h * 0.44f).toFloat()
+                    canvas.drawLine(x1, y1, x2, y2, stroke)
+                }
+            }
+            IconType.CAMERA_STREAM -> {
+                canvas.drawRoundRect(RectF(w * 0.14f, h * 0.28f, w * 0.86f, h * 0.78f), 6f, 6f, stroke)
+                canvas.drawCircle(w * 0.5f, h * 0.53f, w * 0.15f, stroke)
+            }
+            IconType.PHOTO_MODE -> {
+                canvas.drawRoundRect(RectF(w * 0.15f, h * 0.22f, w * 0.85f, h * 0.78f), 5f, 5f, stroke)
+                canvas.drawCircle(w * 0.5f, h * 0.50f, w * 0.16f, fill)
+            }
+            IconType.VIDEO_MODE -> {
+                canvas.drawRoundRect(RectF(w * 0.12f, h * 0.28f, w * 0.64f, h * 0.72f), 5f, 5f, stroke)
+                val lens = Path().apply {
+                    moveTo(w * 0.66f, h * 0.42f)
+                    lineTo(w * 0.88f, h * 0.28f)
+                    lineTo(w * 0.88f, h * 0.72f)
+                    lineTo(w * 0.66f, h * 0.58f)
+                    close()
+                }
+                canvas.drawPath(lens, fill)
+            }
+            IconType.BATTERY -> {
+                canvas.drawRoundRect(RectF(w * 0.14f, h * 0.26f, w * 0.80f, h * 0.74f), 4f, 4f, stroke)
+                canvas.drawRect(RectF(w * 0.80f, h * 0.40f, w * 0.90f, h * 0.60f), fill)
+                canvas.drawRect(RectF(w * 0.22f, h * 0.34f, w * 0.64f, h * 0.66f), fill)
+            }
+            IconType.WIFI -> {
+                canvas.drawArc(RectF(w * 0.14f, h * 0.24f, w * 0.86f, h * 0.96f), 215f, 110f, false, stroke)
+                canvas.drawArc(RectF(w * 0.28f, h * 0.42f, w * 0.72f, h * 0.86f), 215f, 110f, false, stroke)
+                canvas.drawCircle(w * 0.5f, h * 0.76f, w * 0.09f, fill)
+            }
+            IconType.SPEED -> {
+                canvas.drawArc(RectF(w * 0.14f, h * 0.22f, w * 0.86f, h * 0.94f), 180f, 180f, false, stroke)
+                canvas.drawLine(w * 0.5f, h * 0.66f, w * 0.74f, h * 0.36f, stroke)
+            }
+            IconType.EMERGENCY -> {
+                canvas.drawCircle(w * 0.5f, h * 0.5f, w * 0.36f, stroke)
+                canvas.drawLine(w * 0.34f, h * 0.34f, w * 0.66f, h * 0.66f, stroke)
+                canvas.drawLine(w * 0.66f, h * 0.34f, w * 0.34f, h * 0.66f, stroke)
+            }
+        }
+        return bmp
     }
 
     private fun showTakeoffLandDialog() {
@@ -625,7 +792,7 @@ class MainActivity : Activity() {
 
     private class JoystickView(
         context: Context,
-        private val hintLabel: String
+        private val isYawThrottle: Boolean
     ) : View(context) {
 
         var onMove: ((nx: Float, ny: Float) -> Unit)? = null
@@ -643,9 +810,9 @@ class MainActivity : Activity() {
             color = Color.parseColor("#99FFFFFF")
             style = Paint.Style.FILL
         }
-        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#99FFFFFF")
-            textSize = 18f
+        private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E6FFFFFF")
+            textSize = 26f
             textAlign = Paint.Align.CENTER
         }
 
@@ -659,7 +826,7 @@ class MainActivity : Activity() {
             super.onSizeChanged(w, h, oldw, oldh)
             centerX = w / 2f
             centerY = h / 2f
-            maxRadius = min(w, h) * 0.37f
+            maxRadius = min(w, h) * 0.38f
             resetKnob()
         }
 
@@ -671,17 +838,26 @@ class MainActivity : Activity() {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            canvas.drawCircle(centerX, centerY, maxRadius + 12f, basePaint)
+            canvas.drawCircle(centerX, centerY, maxRadius + 14f, basePaint)
             canvas.drawCircle(centerX, centerY, maxRadius, outerRingPaint)
 
-            val lines = hintLabel.split("\n")
-            val startY = centerY - ((lines.size - 1) * 11f)
-            lines.forEachIndexed { idx, line ->
-                canvas.drawText(line, centerX, startY + (idx * 22f), textPaint)
+            val edgeOffset = maxRadius * 0.78f
+            val vBaselineShift = (arrowPaint.descent() + arrowPaint.ascent()) / 2f
+
+            if (isYawThrottle) {
+                canvas.drawText("▲", centerX, centerY - edgeOffset - vBaselineShift, arrowPaint)
+                canvas.drawText("▼", centerX, centerY + edgeOffset - vBaselineShift, arrowPaint)
+                canvas.drawText("↺", centerX - edgeOffset, centerY - vBaselineShift, arrowPaint)
+                canvas.drawText("↻", centerX + edgeOffset, centerY - vBaselineShift, arrowPaint)
+            } else {
+                canvas.drawText("▲", centerX, centerY - edgeOffset - vBaselineShift, arrowPaint)
+                canvas.drawText("▼", centerX, centerY + edgeOffset - vBaselineShift, arrowPaint)
+                canvas.drawText("◀️", centerX - edgeOffset, centerY - vBaselineShift, arrowPaint)
+                canvas.drawText("▶️", centerX + edgeOffset, centerY - vBaselineShift, arrowPaint)
             }
 
-            canvas.drawCircle(knobX, knobY, maxRadius * 0.34f, knobPaint)
-            canvas.drawCircle(knobX, knobY, maxRadius * 0.34f, outerRingPaint)
+            canvas.drawCircle(knobX, knobY, maxRadius * 0.30f, knobPaint)
+            canvas.drawCircle(knobX, knobY, maxRadius * 0.30f, outerRingPaint)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
