@@ -161,21 +161,20 @@ class MainActivity : Activity() {
             shutterButton.text = if (isPhotoMode) "●" else "REC"
         }
 
-        shutterButton = circleActionButton("●", Color.parseColor("#CCFFFFFF"), 50).apply {
-            setTextColor(Color.parseColor("#C62828"))
-            setOnClickListener {
-                if (isPhotoMode) {
-                    takePhoto()
+        shutterButton = circleActionButton("●", Color.parseColor("#CCFFFFFF"), 50) {
+            if (isPhotoMode) {
+                takePhoto()
+            } else {
+                if (!isRecording) {
+                    startRecording()
+                    shutterButton.text = "■"
                 } else {
-                    if (!isRecording) {
-                        startRecording()
-                        shutterButton.text = "■"
-                    } else {
-                        stopRecording()
-                        shutterButton.text = "REC"
-                    }
+                    stopRecording()
+                    shutterButton.text = "REC"
                 }
             }
+        }.apply {
+            setTextColor(Color.parseColor("#C62828"))
         }
 
         topRightGroup.addView(circleActionButton("CÂM", Color.parseColor("#8800695C"), 42) {
@@ -262,7 +261,12 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private fun circleActionButton(label: String, fillColor: Int, sizeDp: Int, onClick: () -> Unit): Button {
+    private fun circleActionButton(
+        label: String,
+        fillColor: Int,
+        sizeDp: Int,
+        onClick: () -> Unit = {}
+    ): Button {
         val px = (sizeDp * resources.displayMetrics.density).roundToInt()
         val drawable = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -286,7 +290,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun miniBadge(label: String, bgColor: Int, onClick: () -> Unit): Button {
+    private fun miniBadge(label: String, bgColor: Int, onClick: () -> Unit = {}): Button {
         return Button(this).apply {
             text = label
             textSize = 10f
