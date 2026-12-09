@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaRecorder
@@ -26,6 +27,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
 import android.widget.TextView
@@ -49,7 +51,10 @@ class MainActivity : Activity() {
 
     private lateinit var statusText: TextView
     private lateinit var videoSurface: SurfaceView
+    private lateinit var shutterButton: Button
+    private lateinit var modeSwitchButton: Button
     private var surfaceReady = false
+    private var isPhotoMode = true
 
     private val telloIp = "192.168.10.1"
     private val telloPort = 8889
@@ -86,10 +91,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         val root = RelativeLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#0D1117"))
+            setBackgroundColor(Color.parseColor("#141414"))
         }
 
-        // Fundo: câmera
+        // Background: imagem ao vivo da câmera do drone
         videoSurface = SurfaceView(this).apply {
             id = View.generateViewId()
             layoutParams = RelativeLayout.LayoutParams(
@@ -113,67 +118,122 @@ class MainActivity : Activity() {
         })
         root.addView(videoSurface)
 
-        // Topo: SDK, Câmera, Bat %, EMERGÊNCIA e Status
-        val topBar = LinearLayout(this).apply {
+        // Canto superior esquerdo: Decolar/Pousar, Modos/Manobras, Ajustes/SDK
+        val topLeftGroup = LinearLayout(this).apply {
             id = View.generateViewId()
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(16, 10, 16, 6)
+            setPadding(16, 12, 8, 8)
             layoutParams = RelativeLayout.LayoutParams(
-                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT,
                 RelativeLayout.LayoutParams.WRAP_CONTENT
             ).apply {
                 addRule(RelativeLayout.ALIGN_PARENT_TOP)
+                addRule(RelativeLayout.ALIGN_PARENT_LEFT)
             }
         }
 
-        topBar.addView(hudButton("SDK", Color.parseColor("#1565C0")) { sendCommand("command") })
-        topBar.addView(hudButton("Câmera ▾", Color.parseColor("#00695C")) { showCameraMenu() })
-        topBar.addView(hudButton("Bat %", Color.parseColor("#2E7D32")) { sendCommand("battery?") })
-        topBar.addView(hudButton("EMERGÊNCIA", Color.parseColor("#D50000")) { sendCommand("emergency") })
+        topLeftGroup.addView(circleActionButton("VOAR", Color.parseColor("#88000000"), 44) {
+            showTakeoffLandDialog()
+        })
+        topLeftGroup.addView(circleActionButton("FLIP", Color.parseColor("#88000000"), 44) {
+            showFlipMenu()
+        })
+        topLeftGroup.addView(circleActionButton("SDK", Color.parseColor("#881565C0"), 44) {
+            showSettingsMenu()
+        })
+        root.addView(topLeftGroup)
 
-        val topSpacer = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        topBar.addView(topSpacer)
-
-        statusText = TextView(this).apply {
-            text = "Wi-Fi TELLO | Pronto"
-            textSize = 11f
-            setTextColor(Color.parseColor("#4CAF50"))
-            setBackgroundColor(Color.parseColor("#CC111111"))
-            setPadding(12, 6, 12, 6)
-        }
-        topBar.addView(statusText)
-        root.addView(topBar)
-
-        // Base: Decolar, Pousar, Manobra, Velocidade, Info
-        val bottomBar = LinearLayout(this).apply {
+        // Canto superior direito: Alternar Foto/Vídeo, Câmera ON/OFF, Botão Principal Foto/Gravar
+        val topRightGroup = LinearLayout(this).apply {
             id = View.generateViewId()
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(16, 6, 16, 10)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(8, 12, 16, 8)
             layoutParams = RelativeLayout.LayoutParams(
-                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT,
                 RelativeLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
+                addRule(RelativeLayout.ALIGN_PARENT_TOP)
+                addRule(RelativeLayout.ALIGN_PARENT_RIGHT)
             }
         }
 
-        bottomBar.addView(hudButton("Decolar", Color.parseColor("#2E7D32")) { sendCommand("takeoff") })
-        bottomBar.addView(hudButton("Pousar", Color.parseColor("#0277BD")) { sendCommand("land") })
-        bottomBar.addView(hudButton("Manobra ▾", Color.parseColor("#2C2C2C")) { showFlipMenu() })
-        bottomBar.addView(hudButton("Velocidade ▾", Color.parseColor("#37474F")) { showSpeedMenu() })
-        bottomBar.addView(hudButton("Info ▾", Color.parseColor("#455A64")) { showTelemetryMenu() })
-        root.addView(bottomBar)
+        modeSwitchButton = circleActionButton("FOTO", Color.parseColor("#88000000"), 42) {
+            isPhotoMode = !isPhotoMode
+            modeSwitchButton.text = if (isPhotoMode) "FOTO" else "VÍDEO"
+            shutterButton.text = if (isPhotoMode) "●" else "REC"
+        }
 
-        // Joystick Esquerdo (canto inferior esquerdo, acima da barra inferior)
-        val leftStick = JoystickView(this, "SUBIR/DESCER\nGIRAR").apply {
+        shutterButton = circleActionButton("●", Color.parseColor("#CCFFFFFF"), 50).apply {
+            setTextColor(Color.parseColor("#C62828"))
+            setOnClickListener {
+                if (isPhotoMode) {
+                    takePhoto()
+                } else {
+                    if (!isRecording) {
+                        startRecording()
+                        shutterButton.text = "■"
+                    } else {
+                        stopRecording()
+                        shutterButton.text = "REC"
+                    }
+                }
+            }
+        }
+
+        topRightGroup.addView(circleActionButton("CÂM", Color.parseColor("#8800695C"), 42) {
+            if (!isStreaming) startVideoStream() else stopVideoStream()
+        })
+        topRightGroup.addView(modeSwitchButton)
+        topRightGroup.addView(shutterButton)
+        root.addView(topRightGroup)
+
+        // Centro superior: barra de telemetria e status (Bateria, Wi-Fi, Velocidade/Status)
+        val telemetryBar = LinearLayout(this).apply {
+            id = View.generateViewId()
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#B3181818"))
+            setPadding(12, 6, 12, 6)
+            layoutParams = RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.WRAP_CONTENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                addRule(RelativeLayout.ALIGN_PARENT_TOP)
+                addRule(RelativeLayout.CENTER_HORIZONTAL)
+                setMargins(0, 14, 0, 0)
+            }
+        }
+
+        telemetryBar.addView(miniBadge("BAT", Color.parseColor("#E53935")) {
+            sendCommand("battery?")
+        })
+        telemetryBar.addView(miniBadge("WI-FI", Color.parseColor("#1E88E5")) {
+            sendCommand("wifi?")
+        })
+        telemetryBar.addView(miniBadge("VEL", Color.parseColor("#43A047")) {
+            showSpeedMenu()
+        })
+        telemetryBar.addView(miniBadge("STOP", Color.parseColor("#D50000")) {
+            sendCommand("emergency")
+        })
+
+        statusText = TextView(this).apply {
+            text = "HS 0.0m/s | Pronto"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setPadding(10, 2, 4, 2)
+        }
+        telemetryBar.addView(statusText)
+        root.addView(telemetryBar)
+
+        // Joystick Esquerdo (inferior esquerdo: subir/descer e girar)
+        val leftStick = JoystickView(this, "▲ ▼\n↺ ↻").apply {
             layoutParams = RelativeLayout.LayoutParams(sizePx, sizePx).apply {
-                addRule(RelativeLayout.ABOVE, bottomBar.id)
+                addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
                 addRule(RelativeLayout.ALIGN_PARENT_LEFT)
-                setMargins(22, 0, 0, 8)
+                setMargins(24, 0, 0, 18)
             }
             onMove = { nx, ny ->
                 leftX = (nx * 100).roundToInt().coerceIn(-100, 100)
@@ -186,12 +246,12 @@ class MainActivity : Activity() {
         }
         root.addView(leftStick)
 
-        // Joystick Direito (canto inferior direito, acima da barra inferior)
-        val rightStick = JoystickView(this, "FRENTE/TRÁS\nLADOS").apply {
+        // Joystick Direito (inferior direito: frente/trás e esquerda/direita)
+        val rightStick = JoystickView(this, "▲\n◀️ ● ▶️\n▼").apply {
             layoutParams = RelativeLayout.LayoutParams(sizePx, sizePx).apply {
-                addRule(RelativeLayout.ABOVE, bottomBar.id)
+                addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
                 addRule(RelativeLayout.ALIGN_PARENT_RIGHT)
-                setMargins(0, 0, 22, 8)
+                setMargins(0, 0, 24, 18)
             }
             onMove = { nx, ny ->
                 rightX = (nx * 100).roundToInt().coerceIn(-100, 100)
@@ -207,19 +267,57 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
-    private fun showCameraMenu() {
-        val recordLabel = if (isRecording) "Parar Gravação" else "Gravar Vídeo"
-        val options = arrayOf("Ligar Câmera", "Desligar Câmera", "Tirar Foto", recordLabel)
-        AlertDialog.Builder(this)
-            .setTitle("Câmera e Mídia")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> startVideoStream()
-                    1 -> stopVideoStream()
-                    2 -> takePhoto()
-                    3 -> if (!isRecording) startRecording() else stopRecording()
-                }
+    private fun circleActionButton(label: String, fillColor: Int, sizeDp: Int, onClick: () -> Unit): Button {
+        val px = (sizeDp * resources.displayMetrics.density).roundToInt()
+        val drawable = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fillColor)
+            setStroke((1.5f * resources.displayMetrics.density).roundToInt(), Color.parseColor("#CCFFFFFF"))
+        }
+        return Button(this).apply {
+            text = label
+            textSize = 10f
+            setTextColor(Color.WHITE)
+            background = drawable
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(px, px).apply {
+                setMargins(0, 0, 10, 0)
             }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun miniBadge(label: String, bgColor: Int, onClick: () -> Unit): Button {
+        return Button(this).apply {
+            text = label
+            textSize = 10f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(bgColor)
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            setPadding(10, 4, 10, 4)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 6, 0)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun showTakeoffLandDialog() {
+        val options = arrayOf("Decolar (Takeoff)", "Pousar (Land)")
+        val cmds = arrayOf("takeoff", "land")
+        AlertDialog.Builder(this)
+            .setTitle("Voo")
+            .setItems(options) { _, which -> sendCommand(cmds[which]) }
             .show()
     }
 
@@ -227,26 +325,41 @@ class MainActivity : Activity() {
         val labels = arrayOf("Flip Frente", "Flip Trás", "Flip Esquerda", "Flip Direita")
         val cmds = arrayOf("flip f", "flip b", "flip l", "flip r")
         AlertDialog.Builder(this)
-            .setTitle("Selecionar Manobra")
+            .setTitle("Manobras")
             .setItems(labels) { _, which -> sendCommand(cmds[which]) }
             .show()
     }
 
     private fun showSpeedMenu() {
-        val labels = arrayOf("Baixa (20 cm/s)", "Média (50 cm/s)", "Alta (100 cm/s)")
-        val cmds = arrayOf("speed 20", "speed 50", "speed 100")
+        val labels = arrayOf("Baixa (20 cm/s)", "Média (50 cm/s)", "Alta (100 cm/s)", "Consultar Velocidade Atual")
+        val cmds = arrayOf("speed 20", "speed 50", "speed 100", "speed?")
         AlertDialog.Builder(this)
-            .setTitle("Selecionar Velocidade")
+            .setTitle("Velocidade")
             .setItems(labels) { _, which -> sendCommand(cmds[which]) }
             .show()
     }
 
-    private fun showTelemetryMenu() {
-        val labels = arrayOf("Tempo de Voo", "Sinal Wi-Fi (SNR)", "Velocidade Atual", "Versão do SDK", "Número de Série")
-        val cmds = arrayOf("time?", "wifi?", "speed?", "sdk?", "sn?")
+    private fun showSettingsMenu() {
+        val labels = arrayOf(
+            "1. Conectar / Ativar SDK",
+            "Ligar Câmera",
+            "Desligar Câmera",
+            "Tempo de Voo",
+            "Versão do SDK",
+            "Número de Série"
+        )
         AlertDialog.Builder(this)
-            .setTitle("Consultar Estado do Drone")
-            .setItems(labels) { _, which -> sendCommand(cmds[which]) }
+            .setTitle("Conexão e Info")
+            .setItems(labels) { _, which ->
+                when (which) {
+                    0 -> sendCommand("command")
+                    1 -> startVideoStream()
+                    2 -> stopVideoStream()
+                    3 -> sendCommand("time?")
+                    4 -> sendCommand("sdk?")
+                    5 -> sendCommand("sn?")
+                }
+            }
             .show()
     }
 
@@ -254,26 +367,6 @@ class MainActivity : Activity() {
         if (!rcLoopActive) {
             rcLoopActive = true
             uiHandler.post(rcSenderRunnable)
-        }
-    }
-
-    private fun hudButton(label: String, bgColor: Int, onClick: (Button) -> Unit): Button {
-        return Button(this).apply {
-            text = label
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(bgColor)
-            alpha = 0.92f
-            minHeight = 0
-            minimumHeight = 0
-            setPadding(16, 8, 16, 8)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(0, 0, 8, 0)
-            }
-            setOnClickListener { onClick(this) }
         }
     }
 
@@ -536,25 +629,25 @@ class MainActivity : Activity() {
         private val hintLabel: String
     ) : View(context) {
 
-        val sizePx = (140 * context.resources.displayMetrics.density).roundToInt()
+        val sizePx = (142 * context.resources.displayMetrics.density).roundToInt()
         var onMove: ((nx: Float, ny: Float) -> Unit)? = null
 
         private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#66000000")
+            color = Color.parseColor("#55000000")
             style = Paint.Style.FILL
         }
-        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#99FFFFFF")
+        private val outerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CCFFFFFF")
             style = Paint.Style.STROKE
-            strokeWidth = 3.5f
+            strokeWidth = 4f
         }
         private val knobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#DD1E88E5")
+            color = Color.parseColor("#99FFFFFF")
             style = Paint.Style.FILL
         }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#B3FFFFFF")
-            textSize = 20f
+            color = Color.parseColor("#99FFFFFF")
+            textSize = 18f
             textAlign = Paint.Align.CENTER
         }
 
@@ -568,7 +661,7 @@ class MainActivity : Activity() {
             super.onSizeChanged(w, h, oldw, oldh)
             centerX = w / 2f
             centerY = h / 2f
-            maxRadius = min(w, h) * 0.36f
+            maxRadius = min(w, h) * 0.37f
             resetKnob()
         }
 
@@ -580,16 +673,17 @@ class MainActivity : Activity() {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            canvas.drawCircle(centerX, centerY, maxRadius + 14f, basePaint)
-            canvas.drawCircle(centerX, centerY, maxRadius, ringPaint)
+            canvas.drawCircle(centerX, centerY, maxRadius + 12f, basePaint)
+            canvas.drawCircle(centerX, centerY, maxRadius, outerRingPaint)
 
             val lines = hintLabel.split("\n")
+            val startY = centerY - ((lines.size - 1) * 11f)
             lines.forEachIndexed { idx, line ->
-                canvas.drawText(line, centerX, centerY - 8f + (idx * 24f), textPaint)
+                canvas.drawText(line, centerX, startY + (idx * 22f), textPaint)
             }
 
-            canvas.drawCircle(knobX, knobY, maxRadius * 0.38f, knobPaint)
-            canvas.drawCircle(knobX, knobY, maxRadius * 0.38f, ringPaint)
+            canvas.drawCircle(knobX, knobY, maxRadius * 0.34f, knobPaint)
+            canvas.drawCircle(knobX, knobY, maxRadius * 0.34f, outerRingPaint)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
