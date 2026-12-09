@@ -30,7 +30,7 @@ class MainActivity : Activity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 60, 40, 60)
+            setPadding(40, 60, 40, 80)
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
@@ -38,7 +38,7 @@ class MainActivity : Activity() {
             text = "Tello Control (SDK Oficial)"
             textSize = 22f
             setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, 24)
+            setPadding(0, 0, 0, 20)
         }
         root.addView(title)
 
@@ -46,38 +46,68 @@ class MainActivity : Activity() {
             text = "Status: Aguardando conexão no Wi-Fi TELLO-XXXXXX"
             textSize = 15f
             setTextColor(Color.parseColor("#4CAF50"))
-            setPadding(0, 0, 0, 36)
+            setPadding(0, 0, 0, 32)
         }
         root.addView(statusText)
 
         val commands = listOf(
+            // Conexão e voo principal
             "1. Conectar (Ativar SDK)" to "command",
-            "Ver Bateria (%)" to "battery?",
             "Decolar" to "takeoff",
             "Pousar" to "land",
+            "PARADA DE EMERGÊNCIA" to "emergency",
+
+            // Altitude e deslocamento (cm)
             "Subir 30 cm" to "up 30",
             "Descer 30 cm" to "down 30",
             "Frente 50 cm" to "forward 50",
             "Trás 50 cm" to "back 50",
-            "Girar 90° Direita" to "cw 90",
-            "PARADA DE EMERGÊNCIA" to "emergency"
+            "Esquerda 50 cm" to "left 50",
+            "Direita 50 cm" to "right 50",
+
+            // Rotação (graus)
+            "Girar 90° Direita (CW)" to "cw 90",
+            "Girar 90° Esquerda (CCW)" to "ccw 90",
+
+            // Manobras (Flip)
+            "Flip Frente" to "flip f",
+            "Flip Trás" to "flip b",
+            "Flip Esquerda" to "flip l",
+            "Flip Direita" to "flip r",
+
+            // Velocidade (cm/s)
+            "Velocidade Baixa (20 cm/s)" to "speed 20",
+            "Velocidade Média (50 cm/s)" to "speed 50",
+            "Velocidade Alta (100 cm/s)" to "speed 100",
+
+            // Consultas de estado (como no app oficial)
+            "Ver Bateria (%)" to "battery?",
+            "Ver Velocidade Atual" to "speed?",
+            "Ver Tempo de Voo" to "time?",
+            "Ver Sinal Wi-Fi (SNR)" to "wifi?",
+            "Ver Versão do SDK" to "sdk?",
+            "Ver Número de Série" to "sn?"
         )
 
         for ((label, cmd) in commands) {
             val btn = Button(this).apply {
                 text = label
-                textSize = 16f
+                textSize = 15f
                 setTextColor(Color.WHITE)
                 setBackgroundColor(
-                    if (cmd == "emergency") Color.parseColor("#B71C1C")
-                    else if (cmd == "command") Color.parseColor("#1565C0")
-                    else Color.parseColor("#2C2C2C")
+                    when {
+                        cmd == "emergency" -> Color.parseColor("#B71C1C")
+                        cmd == "command" -> Color.parseColor("#1565C0")
+                        cmd == "takeoff" || cmd == "land" -> Color.parseColor("#2E7D32")
+                        cmd.endsWith("?") -> Color.parseColor("#37474F")
+                        else -> Color.parseColor("#2C2C2C")
+                    }
                 )
                 val params = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    setMargins(0, 12, 0, 12)
+                    setMargins(0, 10, 0, 10)
                 }
                 layoutParams = params
                 setOnClickListener { sendCommand(cmd) }
@@ -90,6 +120,7 @@ class MainActivity : Activity() {
     }
 
     private fun sendCommand(cmd: String) {
+        statusText.setTextColor(Color.parseColor("#FFD54F"))
         statusText.text = "Enviando: $cmd ..."
         Thread {
             try {
