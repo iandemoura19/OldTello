@@ -80,7 +80,7 @@ class MainActivity : Activity() {
             if (!rcLoopActive) return
             val hasInput = leftX != 0 || leftY != 0 || rightX != 0 || rightY != 0
             if (hasInput) {
-                sendCommand("rc $rightX$rightY $leftY$leftX", silent = true)
+                sendCommand("rc $rightX $rightY $leftY $leftX", silent = true)
             }
             uiHandler.postDelayed(this, 100L)
         }
@@ -93,7 +93,6 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.parseColor("#141414"))
         }
 
-        // Background: imagem ao vivo da câmera do drone
         videoSurface = SurfaceView(this).apply {
             id = View.generateViewId()
             layoutParams = RelativeLayout.LayoutParams(
@@ -117,7 +116,6 @@ class MainActivity : Activity() {
         })
         root.addView(videoSurface)
 
-        // Canto superior esquerdo: Decolar/Pousar, Modos/Manobras, Ajustes/SDK
         val topLeftGroup = LinearLayout(this).apply {
             id = View.generateViewId()
             orientation = LinearLayout.HORIZONTAL
@@ -143,7 +141,6 @@ class MainActivity : Activity() {
         })
         root.addView(topLeftGroup)
 
-        // Canto superior direito: Alternar Foto/Vídeo, Câmera ON/OFF, Botão Principal Foto/Gravar
         val topRightGroup = LinearLayout(this).apply {
             id = View.generateViewId()
             orientation = LinearLayout.HORIZONTAL
@@ -188,7 +185,6 @@ class MainActivity : Activity() {
         topRightGroup.addView(shutterButton)
         root.addView(topRightGroup)
 
-        // Centro superior: barra de telemetria e status
         val telemetryBar = LinearLayout(this).apply {
             id = View.generateViewId()
             orientation = LinearLayout.HORIZONTAL
@@ -229,7 +225,6 @@ class MainActivity : Activity() {
 
         val stickSizePx = (142 * resources.displayMetrics.density).roundToInt()
 
-        // Joystick Esquerdo (inferior esquerdo: subir/descer e girar)
         val leftStick = JoystickView(this, "▲ ▼\n↺ ↻").apply {
             layoutParams = RelativeLayout.LayoutParams(stickSizePx, stickSizePx).apply {
                 addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
@@ -241,13 +236,12 @@ class MainActivity : Activity() {
                 leftY = (-ny * 100).roundToInt().coerceIn(-100, 100)
                 ensureRcLoop()
                 if (leftX == 0 && leftY == 0) {
-                    sendCommand("rc $rightX$rightY 0 0", silent = true)
+                    sendCommand("rc $rightX $rightY 0 0", silent = true)
                 }
             }
         }
         root.addView(leftStick)
 
-        // Joystick Direito (inferior direito: frente/trás e esquerda/direita)
         val rightStick = JoystickView(this, "▲\n◀️ ● ▶️\n▼").apply {
             layoutParams = RelativeLayout.LayoutParams(stickSizePx, stickSizePx).apply {
                 addRule(RelativeLayout.ALIGN_PARENT_BOTTOM)
@@ -259,7 +253,7 @@ class MainActivity : Activity() {
                 rightY = (-ny * 100).roundToInt().coerceIn(-100, 100)
                 ensureRcLoop()
                 if (rightX == 0 && rightY == 0) {
-                    sendCommand("rc 0 0 $leftY$leftX", silent = true)
+                    sendCommand("rc 0 0 $leftY $leftX", silent = true)
                 }
             }
         }
@@ -538,4 +532,181 @@ class MainActivity : Activity() {
             recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-            recorder
+            recorder.setVideoSize(960, 720)
+            recorder.setVideoFrameRate(30)
+            recorder.setVideoEncodingBitRate(2_000_000)
+            recorder.setOutputFile(outFile.absolutePath)
+            recorder.prepare()
+            recorder.start()
+
+            mediaRecorder = recorder
+            isRecording = true
+            updateStatus("Gravando: ${outFile.name}", "#FFD54F")
+        } catch (e: Exception) {
+            updateStatus("Erro gravar: ${e.message}", "#FF5252")
+        }
+    }
+
+    private fun stopRecording() {
+        stopRecordingInternal()
+        updateStatus("Vídeo salvo: ${currentVideoFile?.name ?: "OK"}", "#4CAF50")
+    }
+
+    private fun stopRecordingInternal() {
+        isRecording = false
+        try {
+            mediaRecorder?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            mediaRecorder?.reset()
+            mediaRecorder?.release()
+        } catch (_: Exception) {
+        }
+        mediaRecorder = null
+    }
+
+    private fun updateStatus(msg: String, colorHex: String) {
+        runOnUiThread {
+            statusText.setTextColor(Color.parseColor(colorHex))
+            statusText.text = msg
+        }
+    }
+
+    private fun sendCommand(cmd: String, silent: Boolean = false) {
+        if (!silent) {
+            updateStatus("Enviando: $cmd...", "#FFD54F")
+        }
+        Thread {
+            try {
+                val socket = DatagramSocket()
+                socket.soTimeout = 2000
+
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                for (network in cm.allNetworks) {
+                    val caps = cm.getNetworkCapabilities(network)
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        network.bindSocket(socket)
+                        break
+                    }
+                }
+
+                val address = InetAddress.getByName(telloIp)
+                val data = cmd.toByteArray()
+                val packet = DatagramPacket(data, data.size, address, telloPort)
+                socket.send(packet)
+
+                if (!silent) {
+                    val buffer = ByteArray(1024)
+                    val responsePacket = DatagramPacket(buffer, buffer.size)
+                    socket.receive(responsePacket)
+                    val reply = String(responsePacket.data, 0, responsePacket.length).trim()
+                    updateStatus("[$cmd] -> $reply", "#4CAF50")
+                }
+                socket.close()
+            } catch (e: Exception) {
+                if (!silent) {
+                    updateStatus("Sem resposta ($cmd)", "#FF5252")
+                }
+            }
+        }.start()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        rcLoopActive = false
+        uiHandler.removeCallbacks(rcSenderRunnable)
+        stopVideoStream()
+    }
+
+    private class JoystickView(
+        context: Context,
+        private val hintLabel: String
+    ) : View(context) {
+
+        var onMove: ((nx: Float, ny: Float) -> Unit)? = null
+
+        private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#55000000")
+            style = Paint.Style.FILL
+        }
+        private val outerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CCFFFFFF")
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+        private val knobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#99FFFFFF")
+            style = Paint.Style.FILL
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#99FFFFFF")
+            textSize = 18f
+            textAlign = Paint.Align.CENTER
+        }
+
+        private var centerX = 0f
+        private var centerY = 0f
+        private var maxRadius = 0f
+        private var knobX = 0f
+        private var knobY = 0f
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            centerX = w / 2f
+            centerY = h / 2f
+            maxRadius = min(w, h) * 0.37f
+            resetKnob()
+        }
+
+        private fun resetKnob() {
+            knobX = centerX
+            knobY = centerY
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawCircle(centerX, centerY, maxRadius + 12f, basePaint)
+            canvas.drawCircle(centerX, centerY, maxRadius, outerRingPaint)
+
+            val lines = hintLabel.split("\n")
+            val startY = centerY - ((lines.size - 1) * 11f)
+            lines.forEachIndexed { idx, line ->
+                canvas.drawText(line, centerX, startY + (idx * 22f), textPaint)
+            }
+
+            canvas.drawCircle(knobX, knobY, maxRadius * 0.34f, knobPaint)
+            canvas.drawCircle(knobX, knobY, maxRadius * 0.34f, outerRingPaint)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - centerX
+                    val dy = event.y - centerY
+                    val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                    if (dist <= maxRadius) {
+                        knobX = event.x
+                        knobY = event.y
+                    } else {
+                        val angle = atan2(dy.toDouble(), dx.toDouble())
+                        knobX = centerX + (cos(angle) * maxRadius).toFloat()
+                        knobY = centerY + (sin(angle) * maxRadius).toFloat()
+                    }
+                    invalidate()
+                    val nx = ((knobX - centerX) / maxRadius).coerceIn(-1f, 1f)
+                    val ny = ((knobY - centerY) / maxRadius).coerceIn(-1f, 1f)
+                    onMove?.invoke(nx, ny)
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    resetKnob()
+                    onMove?.invoke(0f, 0f)
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+    }
+}
