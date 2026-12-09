@@ -1,6 +1,7 @@
 package com.tello.control
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
@@ -26,7 +27,6 @@ import android.view.SurfaceView
 import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.File
@@ -112,7 +112,7 @@ class MainActivity : Activity() {
         })
         root.addView(videoSurface)
 
-        // Camada superior de controles (HUD estilo app oficial)
+        // Camada HUD limpa em paisagem
         val hudContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(
@@ -122,7 +122,7 @@ class MainActivity : Activity() {
             setPadding(18, 14, 18, 14)
         }
 
-        // Barra superior: Conexão, Câmera, Foto, Gravar, Bateria, Emergência e Status
+        // Barra superior enxuta
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -132,40 +132,23 @@ class MainActivity : Activity() {
             )
         }
 
-        val topScroll = HorizontalScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            isHorizontalScrollBarEnabled = false
-        }
-
-        val topButtons = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        topButtons.addView(hudButton("SDK", Color.parseColor("#1565C0")) {
+        topBar.addView(hudButton("SDK", Color.parseColor("#1565C0")) {
             sendCommand("command")
         })
-        topButtons.addView(hudButton("Câm ON", Color.parseColor("#00695C")) {
-            startVideoStream()
+        topBar.addView(hudButton("Câmera ▾", Color.parseColor("#00695C")) {
+            showCameraMenu()
         })
-        topButtons.addView(hudButton("Câm OFF", Color.parseColor("#37474F")) {
-            stopVideoStream()
-        })
-        topButtons.addView(hudButton("Foto", Color.parseColor("#6A1B9A")) {
-            takePhoto()
-        })
-        topButtons.addView(hudButton("Gravar", Color.parseColor("#C62828")) { btn ->
-            toggleRecording(btn)
-        })
-        topButtons.addView(hudButton("Bat %", Color.parseColor("#2E7D32")) {
+        topBar.addView(hudButton("Bat %", Color.parseColor("#2E7D32")) {
             sendCommand("battery?")
         })
-        topButtons.addView(hudButton("EMERGÊNCIA", Color.parseColor("#D50000")) {
+        topBar.addView(hudButton("EMERGÊNCIA", Color.parseColor("#D50000")) {
             sendCommand("emergency")
         })
 
-        topScroll.addView(topButtons)
-        topBar.addView(topScroll)
+        val topSpacer = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        topBar.addView(topSpacer)
 
         statusText = TextView(this).apply {
             text = "Wi-Fi TELLO | Pronto"
@@ -176,14 +159,12 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(10, 0, 0, 0)
-            }
+            )
         }
         topBar.addView(statusText)
         hudContainer.addView(topBar)
 
-        // Área central: Joystick Esquerdo (Altitude/Giro) e Joystick Direito (Frente/Trás/Lados)
+        // Centro: Joystick Esquerdo + espaço central amplo para câmera + Joystick Direito
         val joysticksRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -205,7 +186,7 @@ class MainActivity : Activity() {
             }
         }
 
-        val spacer = View(this).apply {
+        val centerSpacer = View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
         }
 
@@ -221,22 +202,18 @@ class MainActivity : Activity() {
         }
 
         joysticksRow.addView(leftStick)
-        joysticksRow.addView(spacer)
+        joysticksRow.addView(centerSpacer)
         joysticksRow.addView(rightStick)
         hudContainer.addView(joysticksRow)
 
-        // Barra inferior: Decolar, Pousar, Manobras, Velocidade e Telemetria
-        val bottomScroll = HorizontalScrollView(this).apply {
+        // Barra inferior resumida com menus de seleção
+        val bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            isHorizontalScrollBarEnabled = false
-        }
-
-        val bottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
         }
 
         bottomBar.addView(hudButton("Decolar", Color.parseColor("#2E7D32")) {
@@ -245,42 +222,81 @@ class MainActivity : Activity() {
         bottomBar.addView(hudButton("Pousar", Color.parseColor("#0277BD")) {
             sendCommand("land")
         })
-        bottomBar.addView(hudButton("Flip Frente", Color.parseColor("#2C2C2C")) {
-            sendCommand("flip f")
+        bottomBar.addView(hudButton("Manobra ▾", Color.parseColor("#2C2C2C")) {
+            showFlipMenu()
         })
-        bottomBar.addView(hudButton("Flip Trás", Color.parseColor("#2C2C2C")) {
-            sendCommand("flip b")
+        bottomBar.addView(hudButton("Velocidade ▾", Color.parseColor("#37474F")) {
+            showSpeedMenu()
         })
-        bottomBar.addView(hudButton("Flip Esq", Color.parseColor("#2C2C2C")) {
-            sendCommand("flip l")
-        })
-        bottomBar.addView(hudButton("Flip Dir", Color.parseColor("#2C2C2C")) {
-            sendCommand("flip r")
-        })
-        bottomBar.addView(hudButton("Vel 20", Color.parseColor("#37474F")) {
-            sendCommand("speed 20")
-        })
-        bottomBar.addView(hudButton("Vel 50", Color.parseColor("#37474F")) {
-            sendCommand("speed 50")
-        })
-        bottomBar.addView(hudButton("Vel 100", Color.parseColor("#37474F")) {
-            sendCommand("speed 100")
-        })
-        bottomBar.addView(hudButton("Tempo?", Color.parseColor("#455A64")) {
-            sendCommand("time?")
-        })
-        bottomBar.addView(hudButton("Wi-Fi?", Color.parseColor("#455A64")) {
-            sendCommand("wifi?")
-        })
-        bottomBar.addView(hudButton("Vel?", Color.parseColor("#455A64")) {
-            sendCommand("speed?")
+        bottomBar.addView(hudButton("Info ▾", Color.parseColor("#455A64")) {
+            showTelemetryMenu()
         })
 
-        bottomScroll.addView(bottomBar)
-        hudContainer.addView(bottomScroll)
-
+        hudContainer.addView(bottomBar)
         root.addView(hudContainer)
         setContentView(root)
+    }
+
+    private fun showCameraMenu() {
+        val recordLabel = if (isRecording) "Parar Gravação" else "Gravar Vídeo"
+        val options = arrayOf(
+            "Ligar Câmera",
+            "Desligar Câmera",
+            "Tirar Foto",
+            recordLabel
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Câmera e Mídia")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> startVideoStream()
+                    1 -> stopVideoStream()
+                    2 -> takePhoto()
+                    3 -> {
+                        if (!isRecording) startRecording() else stopRecording()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun showFlipMenu() {
+        val labels = arrayOf("Flip Frente", "Flip Trás", "Flip Esquerda", "Flip Direita")
+        val cmds = arrayOf("flip f", "flip b", "flip l", "flip r")
+        AlertDialog.Builder(this)
+            .setTitle("Selecionar Manobra")
+            .setItems(labels) { _, which ->
+                sendCommand(cmds[which])
+            }
+            .show()
+    }
+
+    private fun showSpeedMenu() {
+        val labels = arrayOf("Baixa (20 cm/s)", "Média (50 cm/s)", "Alta (100 cm/s)")
+        val cmds = arrayOf("speed 20", "speed 50", "speed 100")
+        AlertDialog.Builder(this)
+            .setTitle("Selecionar Velocidade")
+            .setItems(labels) { _, which ->
+                sendCommand(cmds[which])
+            }
+            .show()
+    }
+
+    private fun showTelemetryMenu() {
+        val labels = arrayOf(
+            "Tempo de Voo",
+            "Sinal Wi-Fi (SNR)",
+            "Velocidade Atual",
+            "Versão do SDK",
+            "Número de Série"
+        )
+        val cmds = arrayOf("time?", "wifi?", "speed?", "sdk?", "sn?")
+        AlertDialog.Builder(this)
+            .setTitle("Consultar Estado do Drone")
+            .setItems(labels) { _, which ->
+                sendCommand(cmds[which])
+            }
+            .show()
     }
 
     private fun ensureRcLoop() {
@@ -457,15 +473,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun toggleRecording(button: Button) {
-        if (!isRecording) {
-            startRecording(button)
-        } else {
-            stopRecording(button)
-        }
-    }
-
-    private fun startRecording(button: Button) {
+    private fun startRecording() {
         try {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val dir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "TelloControl")
@@ -492,18 +500,14 @@ class MainActivity : Activity() {
 
             mediaRecorder = recorder
             isRecording = true
-            button.text = "Parar"
-            button.setBackgroundColor(Color.parseColor("#FF6F00"))
             updateStatus("Gravando: ${outFile.name}", "#FFD54F")
         } catch (e: Exception) {
             updateStatus("Erro gravar: ${e.message}", "#FF5252")
         }
     }
 
-    private fun stopRecording(button: Button) {
+    private fun stopRecording() {
         stopRecordingInternal()
-        button.text = "Gravar"
-        button.setBackgroundColor(Color.parseColor("#C62828"))
         updateStatus("Vídeo salvo: ${currentVideoFile?.name ?: "OK"}", "#4CAF50")
     }
 
