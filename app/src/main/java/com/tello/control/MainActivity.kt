@@ -4,7 +4,9 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaRecorder
@@ -13,15 +15,19 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.PixelCopy
-import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
 import java.io.FileOutputStream
@@ -32,6 +38,12 @@ import java.net.InetAddress
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 class MainActivity : Activity() {
 
@@ -52,42 +64,37 @@ class MainActivity : Activity() {
     private var mediaRecorder: MediaRecorder? = null
     private var currentVideoFile: File? = null
 
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var leftX = 0 // yaw (d)
+    private var leftY = 0 // throttle up/down (c)
+    private var rightX = 0 // roll left/right (a)
+    private var rightY = 0 // pitch forward/back (b)
+    private var rcLoopActive = false
+
+    private val rcSenderRunnable = object : Runnable {
+        override fun run() {
+            if (!rcLoopActive) return
+            val hasInput = leftX != 0 || leftY != 0 || rightX != 0 || rightY != 0
+            if (hasInput) {
+                sendCommand("rc $rightX $rightY $leftY $leftX", silent = true)
+            }
+            uiHandler.postDelayed(this, 100L)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#121212"))
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0D1117"))
         }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(36, 48, 36, 80)
-            gravity = Gravity.CENTER_HORIZONTAL
-        }
-
-        val title = TextView(this).apply {
-            text = "Tello Control (SDK + Câmera)"
-            textSize = 21f
-            setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, 14)
-        }
-        root.addView(title)
-
-        statusText = TextView(this).apply {
-            text = "Status: Aguardando conexão no Wi-Fi TELLO-XXXXXX"
-            textSize = 14f
-            setTextColor(Color.parseColor("#4CAF50"))
-            setPadding(0, 0, 0, 18)
-        }
-        root.addView(statusText)
-
+        // Fundo: área de vídeo da câmera
         videoSurface = SurfaceView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                460
-            ).apply {
-                setMargins(0, 0, 0, 18)
-            }
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
         }
         videoSurface.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
@@ -105,130 +112,198 @@ class MainActivity : Activity() {
         })
         root.addView(videoSurface)
 
-        val cameraRow = LinearLayout(this).apply {
+        // Camada superior de controles (HUD estilo app oficial)
+        val hudContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            setPadding(18, 14, 18, 14)
+        }
+
+        // Barra superior: Conexão, Câmera, Foto, Gravar, Bateria, Emergência e Status
+        val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                setMargins(0, 0, 0, 10)
-            }
+            )
         }
 
-        val btnStreamOn = makeButton("Ligar Câmera", Color.parseColor("#00695C")) {
+        val topScroll = HorizontalScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            isHorizontalScrollBarEnabled = false
+        }
+
+        val topButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        topButtons.addView(hudButton("SDK", Color.parseColor("#1565C0")) {
+            sendCommand("command")
+        })
+        topButtons.addView(hudButton("Câm ON", Color.parseColor("#00695C")) {
             startVideoStream()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(0, 0, 8, 0)
-            }
-        }
-
-        val btnStreamOff = makeButton("Desligar Câmera", Color.parseColor("#455A64")) {
+        })
+        topButtons.addView(hudButton("Câm OFF", Color.parseColor("#37474F")) {
             stopVideoStream()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(8, 0, 0, 0)
-            }
-        }
+        })
+        topButtons.addView(hudButton("Foto", Color.parseColor("#6A1B9A")) {
+            takePhoto()
+        })
+        topButtons.addView(hudButton("Gravar", Color.parseColor("#C62828")) { btn ->
+            toggleRecording(btn)
+        })
+        topButtons.addView(hudButton("Bat %", Color.parseColor("#2E7D32")) {
+            sendCommand("battery?")
+        })
+        topButtons.addView(hudButton("EMERGÊNCIA", Color.parseColor("#D50000")) {
+            sendCommand("emergency")
+        })
 
-        cameraRow.addView(btnStreamOn)
-        cameraRow.addView(btnStreamOff)
-        root.addView(cameraRow)
+        topScroll.addView(topButtons)
+        topBar.addView(topScroll)
 
-        val mediaRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        statusText = TextView(this).apply {
+            text = "Wi-Fi TELLO | Pronto"
+            textSize = 12f
+            setTextColor(Color.parseColor("#4CAF50"))
+            setBackgroundColor(Color.parseColor("#CC111111"))
+            setPadding(14, 8, 14, 8)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                setMargins(0, 0, 0, 16)
+                setMargins(10, 0, 0, 0)
             }
         }
+        topBar.addView(statusText)
+        hudContainer.addView(topBar)
 
-        val btnPhoto = makeButton("Tirar Foto", Color.parseColor("#6A1B9A")) {
-            takePhoto()
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(0, 0, 8, 0)
-            }
+        // Área central: Joystick Esquerdo (Altitude/Giro) e Joystick Direito (Frente/Trás/Lados)
+        val joysticksRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
         }
 
-        val btnRecord = makeButton("Gravar Vídeo", Color.parseColor("#C62828")) { btn ->
-            toggleRecording(btn as Button)
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(8, 0, 0, 0)
-            }
-        }
-
-        mediaRow.addView(btnPhoto)
-        mediaRow.addView(btnRecord)
-        root.addView(mediaRow)
-
-        val commands = listOf(
-            "1. Conectar (Ativar SDK)" to "command",
-            "Decolar" to "takeoff",
-            "Pousar" to "land",
-            "PARADA DE EMERGÊNCIA" to "emergency",
-
-            "Subir 30 cm" to "up 30",
-            "Descer 30 cm" to "down 30",
-            "Frente 50 cm" to "forward 50",
-            "Trás 50 cm" to "back 50",
-            "Esquerda 50 cm" to "left 50",
-            "Direita 50 cm" to "right 50",
-
-            "Girar 90° Direita (CW)" to "cw 90",
-            "Girar 90° Esquerda (CCW)" to "ccw 90",
-
-            "Flip Frente" to "flip f",
-            "Flip Trás" to "flip b",
-            "Flip Esquerda" to "flip l",
-            "Flip Direita" to "flip r",
-
-            "Velocidade Baixa (20 cm/s)" to "speed 20",
-            "Velocidade Média (50 cm/s)" to "speed 50",
-            "Velocidade Alta (100 cm/s)" to "speed 100",
-
-            "Ver Bateria (%)" to "battery?",
-            "Ver Velocidade Atual" to "speed?",
-            "Ver Tempo de Voo" to "time?",
-            "Ver Sinal Wi-Fi (SNR)" to "wifi?",
-            "Ver Versão do SDK" to "sdk?",
-            "Ver Número de Série" to "sn?"
-        )
-
-        for ((label, cmd) in commands) {
-            val bgColor = when {
-                cmd == "emergency" -> Color.parseColor("#B71C1C")
-                cmd == "command" -> Color.parseColor("#1565C0")
-                cmd == "takeoff" || cmd == "land" -> Color.parseColor("#2E7D32")
-                cmd.endsWith("?") -> Color.parseColor("#37474F")
-                else -> Color.parseColor("#2C2C2C")
-            }
-            val btn = makeButton(label, bgColor) {
-                sendCommand(cmd)
-            }.apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    setMargins(0, 8, 0, 8)
+        val leftStick = JoystickView(this, "SUBIR/DESCER\nGIRAR").apply {
+            onMove = { nx, ny ->
+                leftX = (nx * 100).roundToInt().coerceIn(-100, 100)
+                leftY = (-ny * 100).roundToInt().coerceIn(-100, 100)
+                ensureRcLoop()
+                if (leftX == 0 && leftY == 0) {
+                    sendCommand("rc $rightX $rightY 0 0", silent = true)
                 }
             }
-            root.addView(btn)
         }
 
-        scroll.addView(root)
-        setContentView(scroll)
+        val spacer = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        }
+
+        val rightStick = JoystickView(this, "FRENTE/TRÁS\nLADOS").apply {
+            onMove = { nx, ny ->
+                rightX = (nx * 100).roundToInt().coerceIn(-100, 100)
+                rightY = (-ny * 100).roundToInt().coerceIn(-100, 100)
+                ensureRcLoop()
+                if (rightX == 0 && rightY == 0) {
+                    sendCommand("rc 0 0 $leftY $leftX", silent = true)
+                }
+            }
+        }
+
+        joysticksRow.addView(leftStick)
+        joysticksRow.addView(spacer)
+        joysticksRow.addView(rightStick)
+        hudContainer.addView(joysticksRow)
+
+        // Barra inferior: Decolar, Pousar, Manobras, Velocidade e Telemetria
+        val bottomScroll = HorizontalScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            isHorizontalScrollBarEnabled = false
+        }
+
+        val bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        bottomBar.addView(hudButton("Decolar", Color.parseColor("#2E7D32")) {
+            sendCommand("takeoff")
+        })
+        bottomBar.addView(hudButton("Pousar", Color.parseColor("#0277BD")) {
+            sendCommand("land")
+        })
+        bottomBar.addView(hudButton("Flip Frente", Color.parseColor("#2C2C2C")) {
+            sendCommand("flip f")
+        })
+        bottomBar.addView(hudButton("Flip Trás", Color.parseColor("#2C2C2C")) {
+            sendCommand("flip b")
+        })
+        bottomBar.addView(hudButton("Flip Esq", Color.parseColor("#2C2C2C")) {
+            sendCommand("flip l")
+        })
+        bottomBar.addView(hudButton("Flip Dir", Color.parseColor("#2C2C2C")) {
+            sendCommand("flip r")
+        })
+        bottomBar.addView(hudButton("Vel 20", Color.parseColor("#37474F")) {
+            sendCommand("speed 20")
+        })
+        bottomBar.addView(hudButton("Vel 50", Color.parseColor("#37474F")) {
+            sendCommand("speed 50")
+        })
+        bottomBar.addView(hudButton("Vel 100", Color.parseColor("#37474F")) {
+            sendCommand("speed 100")
+        })
+        bottomBar.addView(hudButton("Tempo?", Color.parseColor("#455A64")) {
+            sendCommand("time?")
+        })
+        bottomBar.addView(hudButton("Wi-Fi?", Color.parseColor("#455A64")) {
+            sendCommand("wifi?")
+        })
+        bottomBar.addView(hudButton("Vel?", Color.parseColor("#455A64")) {
+            sendCommand("speed?")
+        })
+
+        bottomScroll.addView(bottomBar)
+        hudContainer.addView(bottomScroll)
+
+        root.addView(hudContainer)
+        setContentView(root)
     }
 
-    private fun makeButton(label: String, bgColor: Int, onClick: (Button) -> Unit): Button {
+    private fun ensureRcLoop() {
+        if (!rcLoopActive) {
+            rcLoopActive = true
+            uiHandler.post(rcSenderRunnable)
+        }
+    }
+
+    private fun hudButton(label: String, bgColor: Int, onClick: (Button) -> Unit): Button {
         return Button(this).apply {
             text = label
-            textSize = 15f
+            textSize = 12f
             setTextColor(Color.WHITE)
             setBackgroundColor(bgColor)
+            alpha = 0.92f
+            setPadding(22, 10, 22, 10)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, 0, 8, 0)
+            }
             setOnClickListener { onClick(this) }
         }
     }
@@ -236,7 +311,7 @@ class MainActivity : Activity() {
     private fun startVideoStream() {
         if (isStreaming) return
         if (!surfaceReady) {
-            updateStatus("Área de vídeo ainda não pronta", "#FF5252")
+            updateStatus("Superfície de vídeo indisponível", "#FF5252")
             return
         }
 
@@ -264,13 +339,10 @@ class MainActivity : Activity() {
                             feedDecoder(codec, packet.data, packet.length)
                         }
                     } catch (_: Exception) {
-                        // Continua aguardando pacotes UDP do stream
                     }
                 }
             } catch (e: Exception) {
-                runOnUiThread {
-                    updateStatus("Erro no stream de vídeo: ${e.message}", "#FF5252")
-                }
+                updateStatus("Erro vídeo: ${e.message}", "#FF5252")
             } finally {
                 cleanupStream()
             }
@@ -321,14 +393,14 @@ class MainActivity : Activity() {
 
     private fun takePhoto() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            updateStatus("Captura de foto exige Android 8.0+", "#FF5252")
+            updateStatus("Foto exige Android 8.0+", "#FF5252")
             return
         }
 
         val width = videoSurface.width
         val height = videoSurface.height
         if (width <= 0 || height <= 0 || !surfaceReady) {
-            updateStatus("Ligue a câmera antes de tirar foto", "#FF5252")
+            updateStatus("Ligue a câmera antes", "#FF5252")
             return
         }
 
@@ -337,25 +409,19 @@ class MainActivity : Activity() {
             PixelCopy.request(videoSurface, bitmap, { copyResult ->
                 if (copyResult == PixelCopy.SUCCESS) {
                     val savedPath = saveBitmapToGallery(bitmap)
-                    runOnUiThread {
-                        if (savedPath != null) {
-                            updateStatus("Foto salva: $savedPath", "#4CAF50")
-                        } else {
-                            updateStatus("Falha ao salvar foto na galeria", "#FF5252")
-                        }
+                    if (savedPath != null) {
+                        updateStatus("Foto salva: $savedPath", "#4CAF50")
+                    } else {
+                        updateStatus("Falha ao salvar foto", "#FF5252")
                     }
                 } else {
-                    runOnUiThread {
-                        updateStatus("Não foi possível capturar o frame ($copyResult)", "#FF5252")
-                    }
+                    updateStatus("Falha PixelCopy ($copyResult)", "#FF5252")
                 }
-            }, mainThreadHandler())
+            }, uiHandler)
         } catch (e: Exception) {
-            updateStatus("Erro ao tirar foto: ${e.message}", "#FF5252")
+            updateStatus("Erro foto: ${e.message}", "#FF5252")
         }
     }
-
-    private fun mainThreadHandler() = android.os.Handler(mainLooper)
 
     private fun saveBitmapToGallery(bitmap: Bitmap): String? {
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -402,10 +468,7 @@ class MainActivity : Activity() {
     private fun startRecording(button: Button) {
         try {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val dir = File(
-                getExternalFilesDir(Environment.DIRECTORY_MOVIES),
-                "TelloControl"
-            )
+            val dir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "TelloControl")
             if (!dir.exists()) dir.mkdirs()
             val outFile = File(dir, "TELLO_$timestamp.mp4")
             currentVideoFile = outFile
@@ -429,20 +492,19 @@ class MainActivity : Activity() {
 
             mediaRecorder = recorder
             isRecording = true
-            button.text = "Parar Gravação"
+            button.text = "Parar"
             button.setBackgroundColor(Color.parseColor("#FF6F00"))
-            updateStatus("Gravando vídeo em: ${outFile.name}", "#FFD54F")
+            updateStatus("Gravando: ${outFile.name}", "#FFD54F")
         } catch (e: Exception) {
-            updateStatus("Erro ao iniciar gravação: ${e.message}", "#FF5252")
+            updateStatus("Erro gravar: ${e.message}", "#FF5252")
         }
     }
 
     private fun stopRecording(button: Button) {
         stopRecordingInternal()
-        button.text = "Gravar Vídeo"
+        button.text = "Gravar"
         button.setBackgroundColor(Color.parseColor("#C62828"))
-        val savedName = currentVideoFile?.absolutePath ?: "salvo"
-        updateStatus("Vídeo salvo: $savedName", "#4CAF50")
+        updateStatus("Vídeo salvo: ${currentVideoFile?.name ?: "OK"}", "#4CAF50")
     }
 
     private fun stopRecordingInternal() {
@@ -466,12 +528,14 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun sendCommand(cmd: String) {
-        updateStatus("Enviando: $cmd ...", "#FFD54F")
+    private fun sendCommand(cmd: String, silent: Boolean = false) {
+        if (!silent) {
+            updateStatus("Enviando: $cmd...", "#FFD54F")
+        }
         Thread {
             try {
                 val socket = DatagramSocket()
-                socket.soTimeout = 3000
+                socket.soTimeout = 2000
 
                 val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
                 for (network in cm.allNetworks) {
@@ -487,21 +551,121 @@ class MainActivity : Activity() {
                 val packet = DatagramPacket(data, data.size, address, telloPort)
                 socket.send(packet)
 
-                val buffer = ByteArray(1024)
-                val responsePacket = DatagramPacket(buffer, buffer.size)
-                socket.receive(responsePacket)
-                val reply = String(responsePacket.data, 0, responsePacket.length).trim()
+                if (!silent) {
+                    val buffer = ByteArray(1024)
+                    val responsePacket = DatagramPacket(buffer, buffer.size)
+                    socket.receive(responsePacket)
+                    val reply = String(responsePacket.data, 0, responsePacket.length).trim()
+                    updateStatus("[$cmd] -> $reply", "#4CAF50")
+                }
                 socket.close()
-
-                updateStatus("Comando [$cmd] -> Resposta: $reply", "#4CAF50")
             } catch (e: Exception) {
-                updateStatus("Sem resposta do drone ($cmd): ${e.message}", "#FF5252")
+                if (!silent) {
+                    updateStatus("Sem resposta ($cmd)", "#FF5252")
+                }
             }
         }.start()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        rcLoopActive = false
+        uiHandler.removeCallbacks(rcSenderRunnable)
         stopVideoStream()
+    }
+
+    private class JoystickView(
+        context: Context,
+        private val hintLabel: String
+    ) : View(context) {
+
+        var onMove: ((nx: Float, ny: Float) -> Unit)? = null
+
+        private val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#66000000")
+            style = Paint.Style.FILL
+        }
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#99FFFFFF")
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+        private val knobPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#DD1E88E5")
+            style = Paint.Style.FILL
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#B3FFFFFF")
+            textSize = 24f
+            textAlign = Paint.Align.CENTER
+        }
+
+        private var centerX = 0f
+        private var centerY = 0f
+        private var maxRadius = 0f
+        private var knobX = 0f
+        private var knobY = 0f
+
+        init {
+            val sizePx = (165 * context.resources.displayMetrics.density).roundToInt()
+            layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            centerX = w / 2f
+            centerY = h / 2f
+            maxRadius = min(w, h) * 0.36f
+            resetKnob()
+        }
+
+        private fun resetKnob() {
+            knobX = centerX
+            knobY = centerY
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawCircle(centerX, centerY, maxRadius + 18f, basePaint)
+            canvas.drawCircle(centerX, centerY, maxRadius, ringPaint)
+
+            val lines = hintLabel.split("\n")
+            lines.forEachIndexed { idx, line ->
+                canvas.drawText(line, centerX, centerY - 12f + (idx * 28f), textPaint)
+            }
+
+            canvas.drawCircle(knobX, knobY, maxRadius * 0.38f, knobPaint)
+            canvas.drawCircle(knobX, knobY, maxRadius * 0.38f, ringPaint)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - centerX
+                    val dy = event.y - centerY
+                    val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                    if (dist <= maxRadius) {
+                        knobX = event.x
+                        knobY = event.y
+                    } else {
+                        val angle = atan2(dy.toDouble(), dx.toDouble())
+                        knobX = centerX + (cos(angle) * maxRadius).toFloat()
+                        knobY = centerY + (sin(angle) * maxRadius).toFloat()
+                    }
+                    invalidate()
+                    val nx = ((knobX - centerX) / maxRadius).coerceIn(-1f, 1f)
+                    val ny = ((knobY - centerY) / maxRadius).coerceIn(-1f, 1f)
+                    onMove?.invoke(nx, ny)
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    resetKnob()
+                    onMove?.invoke(0f, 0f)
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
     }
 }
